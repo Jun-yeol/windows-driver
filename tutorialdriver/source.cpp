@@ -14,11 +14,32 @@ extern "C" void DriverUnload(PDRIVER_OBJECT driverobject) {
 
 	KdPrint(("Delete symbolic link\n"));
 
-	IoDeleteDevice(driverobject->DeviceObject);
+	PDEVICE_OBJECT firstdeviceobject = driverobject->DeviceObject;
+
+	while (firstdeviceobject->NextDevice) {
+
+		PDEVICE_OBJECT temp = firstdeviceobject->NextDevice;
+		IoDeleteDevice(firstdeviceobject);
+
+		firstdeviceobject = temp;
+	}
+
+	
 	KdPrint(("Delete Device\n"));
 
 	KdPrint(("Driver is unloaded\n"));
 	
+}
+
+#pragma optimize("", off)
+extern "C" NTSTATUS createhandler(PDEVICE_OBJECT, PIRP irp) {
+
+	irp->IoStatus.Status = STATUS_SUCCESS;
+	irp->IoStatus.Information = 0;
+
+	IoCompleteRequest(irp, IO_NO_INCREMENT);
+
+	return STATUS_SUCCESS;
 }
 
 extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING registrypath) {
@@ -30,6 +51,9 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 	KdPrint(("Hello world from my first driver"));
 
 	driverobject->DriverUnload = DriverUnload;
+
+	driverobject->MajorFunction[IRP_MJ_CREATE] = createhandler;
+	driverobject->MajorFunction[IRP_MJ_CLOSE] = createhandler;
 
 	UNICODE_STRING devicename;
 	RtlInitUnicodeString(&devicename, L"\\Device\\tutorialdevice");
@@ -54,6 +78,9 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 	else {
 		return STATUS_UNSUCCESSFUL;
 	}
+
+	PDEVICE_EXTENSION pde = (PDEVICE_EXTENSION)deviceobject->DeviceExtension;
+	pde->a = 7;
 
 	return STATUS_SUCCESS;
 }
