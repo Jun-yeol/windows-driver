@@ -14,14 +14,13 @@ extern "C" void DriverUnload(PDRIVER_OBJECT driverobject) {
 
 	KdPrint(("Delete symbolic link\n"));
 
-	PDEVICE_OBJECT firstdeviceobject = driverobject->DeviceObject;
+	PDEVICE_OBJECT currentDevice = driverobject->DeviceObject;
+	while (currentDevice) {
 
-	while (firstdeviceobject->NextDevice) {
+		PDEVICE_OBJECT nextDevice = currentDevice->NextDevice;
+		IoDeleteDevice(currentDevice);
 
-		PDEVICE_OBJECT temp = firstdeviceobject->NextDevice;
-		IoDeleteDevice(firstdeviceobject);
-
-		firstdeviceobject = temp;
+		currentDevice = nextDevice;
 	}
 
 	
@@ -31,20 +30,112 @@ extern "C" void DriverUnload(PDRIVER_OBJECT driverobject) {
 	
 }
 
-#pragma optimize("", off)
-extern "C" NTSTATUS createhandler(PDEVICE_OBJECT, PIRP irp) {
+extern "C" NTSTATUS createhandler(PDEVICE_OBJECT , PIRP irp) {
 
 	irp->IoStatus.Status = STATUS_SUCCESS;
 	irp->IoStatus.Information = 0;
+
+	PIO_STACK_LOCATION iostacklocation = IoGetCurrentIrpStackLocation(irp);
+	KdPrint(("IOSTACKLOCATION: %p\n", iostacklocation));
 
 	IoCompleteRequest(irp, IO_NO_INCREMENT);
 
 	return STATUS_SUCCESS;
 }
 
-extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING registrypath) {
+extern "C" NTSTATUS readhandler(PDEVICE_OBJECT deviceobject, PIRP irp) {
 
-	UNREFERENCED_PARAMETER(driverobject);
+	NTSTATUS status = STATUS_UNSUCCESSFUL;
+	ULONG information = 0;
+
+	PIO_STACK_LOCATION iostackLocation = IoGetCurrentIrpStackLocation(irp);
+
+	PVOID inputbuffer = NULL;
+	ULONG inputbufferlength = iostackLocation->Parameters.Read.Length;
+
+	if ((deviceobject->Flags & DO_BUFFERED_IO) == DO_BUFFERED_IO) {
+
+		inputbuffer = irp->AssociatedIrp.SystemBuffer;
+	}
+
+	if (inputbuffer == NULL) {
+
+		goto completeirp;
+	}
+
+	const char* msg = "This is from driver~~\n";
+
+	if (inputbufferlength < strlen(msg) + 1) {
+
+		status = STATUS_BUFFER_TOO_SMALL;
+		information = 0; 
+
+		goto completeirp;
+	}
+
+	RtlCopyMemory(inputbuffer, msg, strlen(msg) + 1);
+
+	status = STATUS_SUCCESS;
+	information = (ULONG)strlen(msg) + 1;
+	goto completeirp;
+
+completeirp:
+	irp->IoStatus.Status = status;
+	irp->IoStatus.Information = information;
+
+	// 스레드의 우선순위를 높이지 않고 그대로 유지
+	IoCompleteRequest(irp, IO_NO_INCREMENT); 
+
+	return status;
+}
+
+extern "C" NTSTATUS writehandler(PDEVICE_OBJECT deviceobject, PIRP irp) {
+
+	NTSTATUS status = STATUS_UNSUCCESSFUL;
+	ULONG information = 0;
+
+	PIO_STACK_LOCATION iostackLocation = IoGetCurrentIrpStackLocation(irp);
+
+	PVOID outputbuffer = NULL;
+	ULONG outputbufferlength = iostackLocation->Parameters.Write.Length;
+	if ((deviceobject->Flags & DO_BUFFERED_IO) == DO_BUFFERED_IO) {
+
+		outputbuffer = irp->AssociatedIrp.SystemBuffer;
+	}
+
+	if (outputbuffer == NULL) {
+
+		goto completeirp;
+	}
+
+	char buffer[1024] = { 0, };
+	if (outputbufferlength > sizeof(buffer)) {
+
+		status = STATUS_BUFFER_TOO_SMALL;
+		information = 0;
+
+		goto completeirp;
+	}
+
+	RtlCopyMemory(&buffer, outputbuffer, outputbufferlength);
+
+	KdPrint(("user send device: %s", &buffer));
+
+	status = STATUS_SUCCESS;
+	information = outputbufferlength;
+	goto completeirp;
+
+completeirp:
+	irp->IoStatus.Status = status;
+	irp->IoStatus.Information = information;
+
+	// 스레드의 우선순위를 높이지 않고 그대로 유지
+	IoCompleteRequest(irp, IO_NO_INCREMENT);
+
+	return status;
+}
+
+extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING registrypath) {
 
 	UNREFERENCED_PARAMETER(registrypath);
 
@@ -54,6 +145,9 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 
 	driverobject->MajorFunction[IRP_MJ_CREATE] = createhandler;
 	driverobject->MajorFunction[IRP_MJ_CLOSE] = createhandler;
+	driverobject->MajorFunction[IRP_MJ_READ] = readhandler;
+	driverobject->MajorFunction[IRP_MJ_WRITE] = writehandler;
+
 
 	UNICODE_STRING devicename;
 	RtlInitUnicodeString(&devicename, L"\\Device\\tutorialdevice");
@@ -78,6 +172,9 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 	else {
 		return STATUS_UNSUCCESSFUL;
 	}
+
+	deviceobject->Flags |= DO_BUFFERED_IO;
+	deviceobject->Flags &= ~DO_DEVICE_INITIALIZING;
 
 	PDEVICE_EXTENSION pde = (PDEVICE_EXTENSION)deviceobject->DeviceExtension;
 	pde->a = 7;
