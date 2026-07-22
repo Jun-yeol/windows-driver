@@ -1,5 +1,7 @@
 #include <ntddk.h>
 
+#define IOCTL_TEST CTL_CODE(FILE_DEVICE_UNKNOWN,0x800,METHOD_BUFFERED,FILE_ANY_ACCESS)
+
 typedef struct {
 	int a;
 }DEVICE_EXTENSION, *PDEVICE_EXTENSION;
@@ -135,6 +137,49 @@ completeirp:
 	return status;
 }
 
+extern "C" NTSTATUS devicecontrolhandler(PDEVICE_OBJECT , PIRP irp) {
+
+	NTSTATUS status = STATUS_UNSUCCESSFUL;
+	ULONG information = 0;
+
+	PIO_STACK_LOCATION iostacklocation = IoGetCurrentIrpStackLocation(irp);
+
+	ULONG ioctl = iostacklocation->Parameters.DeviceIoControl.IoControlCode;
+	ULONG inputbufferlength = iostacklocation->Parameters.DeviceIoControl.InputBufferLength;
+	ULONG outputbufferlength = iostacklocation->Parameters.DeviceIoControl.OutputBufferLength;
+
+	if (ioctl == IOCTL_TEST) {
+
+		PVOID inputbuffer = irp->AssociatedIrp.SystemBuffer;
+		//PVOID outputbuffer = irp->AssociatedIrp.SystemBuffer;
+
+		KdPrint(("user sent us : %s\n", inputbuffer));
+
+		const char* msg = "THIS IS CUSTOM IOCTL HANDLED\0";
+
+		if (strlen(msg) + 1 > outputbufferlength) {
+			
+			status = STATUS_BUFFER_TOO_SMALL;
+			goto completeirp;
+		}
+
+		RtlCopyMemory(irp->AssociatedIrp.SystemBuffer, msg, strlen(msg) + 1);
+
+		status = STATUS_SUCCESS;
+		information = (ULONG)strlen(msg) + 1;
+		goto completeirp;
+
+	}
+
+completeirp:
+	irp->IoStatus.Status = status;
+	irp->IoStatus.Information = information;
+
+	IoCompleteRequest(irp, IO_NO_INCREMENT);
+
+	return status;
+}
+
 extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING registrypath) {
 
 	UNREFERENCED_PARAMETER(registrypath);
@@ -147,6 +192,7 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 	driverobject->MajorFunction[IRP_MJ_CLOSE] = createhandler;
 	driverobject->MajorFunction[IRP_MJ_READ] = readhandler;
 	driverobject->MajorFunction[IRP_MJ_WRITE] = writehandler;
+	driverobject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = devicecontrolhandler;
 
 
 	UNICODE_STRING devicename;
