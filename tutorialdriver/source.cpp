@@ -60,12 +60,17 @@ extern "C" NTSTATUS readhandler(PDEVICE_OBJECT deviceobject, PIRP irp) {
 		inputbuffer = irp->AssociatedIrp.SystemBuffer;
 	}
 
+	if ((deviceobject->Flags & DO_DIRECT_IO) == DO_DIRECT_IO) {
+
+		inputbuffer = MmGetSystemAddressForMdlSafe(irp->MdlAddress, NormalPagePriority);
+	}
+
 	if (inputbuffer == NULL) {
 
 		goto completeirp;
 	}
 
-	const char* msg = "This is from driver~~\n";
+	const char* msg = "This is from driver~~\0";
 
 	if (inputbufferlength < strlen(msg) + 1) {
 
@@ -145,7 +150,7 @@ extern "C" NTSTATUS devicecontrolhandler(PDEVICE_OBJECT , PIRP irp) {
 	PIO_STACK_LOCATION iostacklocation = IoGetCurrentIrpStackLocation(irp);
 
 	ULONG ioctl = iostacklocation->Parameters.DeviceIoControl.IoControlCode;
-	ULONG inputbufferlength = iostacklocation->Parameters.DeviceIoControl.InputBufferLength;
+	//ULONG inputbufferlength = iostacklocation->Parameters.DeviceIoControl.InputBufferLength;
 	ULONG outputbufferlength = iostacklocation->Parameters.DeviceIoControl.OutputBufferLength;
 
 	if (ioctl == IOCTL_TEST) {
@@ -153,7 +158,7 @@ extern "C" NTSTATUS devicecontrolhandler(PDEVICE_OBJECT , PIRP irp) {
 		PVOID inputbuffer = irp->AssociatedIrp.SystemBuffer;
 		//PVOID outputbuffer = irp->AssociatedIrp.SystemBuffer;
 
-		KdPrint(("user sent us : %s\n", inputbuffer));
+		KdPrint(("User sent us : %s\n", inputbuffer));
 
 		const char* msg = "THIS IS CUSTOM IOCTL HANDLED\0";
 
@@ -219,7 +224,7 @@ extern "C" NTSTATUS DriverEntry(PDRIVER_OBJECT driverobject, PUNICODE_STRING reg
 		return STATUS_UNSUCCESSFUL;
 	}
 
-	deviceobject->Flags |= DO_BUFFERED_IO;
+	deviceobject->Flags |= DO_DIRECT_IO;
 	deviceobject->Flags &= ~DO_DEVICE_INITIALIZING;
 
 	PDEVICE_EXTENSION pde = (PDEVICE_EXTENSION)deviceobject->DeviceExtension;
