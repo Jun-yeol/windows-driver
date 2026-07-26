@@ -1,6 +1,7 @@
 #include <ntddk.h>
 
 #define IOCTL_TEST CTL_CODE(FILE_DEVICE_UNKNOWN,0x800,METHOD_BUFFERED,FILE_ANY_ACCESS)
+#define IOCTL_TEST2 CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
 
 typedef struct {
 	int a;
@@ -110,6 +111,11 @@ extern "C" NTSTATUS writehandler(PDEVICE_OBJECT deviceobject, PIRP irp) {
 		outputbuffer = irp->AssociatedIrp.SystemBuffer;
 	}
 
+	if ((deviceobject->Flags & DO_BUFFERED_IO) == DO_BUFFERED_IO) {
+
+		outputbuffer = MmGetSystemAddressForMdlSafe(irp->MdlAddress, NormalPagePriority);
+	}
+
 	if (outputbuffer == NULL) {
 
 		goto completeirp;
@@ -174,6 +180,32 @@ extern "C" NTSTATUS devicecontrolhandler(PDEVICE_OBJECT , PIRP irp) {
 		information = (ULONG)strlen(msg) + 1;
 		goto completeirp;
 
+	}
+
+	if (ioctl == IOCTL_TEST2) {
+
+		// METHOD_OUT_DIRECT
+		PVOID inputbuffer = irp->AssociatedIrp.SystemBuffer;
+		PVOID outputbuffer = MmGetSystemAddressForMdlSafe(irp->MdlAddress, NormalPagePriority);
+
+		if (inputbuffer == NULL || outputbuffer == NULL) {
+			goto completeirp;
+		}
+
+		KdPrint(("User sent in inputbuffer: %s\n", inputbuffer));
+
+		const char* msg = "This is message from driver\0";
+
+		if (strlen(msg) + 1 > outputbufferlength) {
+			status = STATUS_BUFFER_TOO_SMALL;
+			goto completeirp;
+		}
+
+		RtlCopyMemory(outputbuffer, msg, strlen(msg) + 1);
+
+		status = STATUS_SUCCESS;
+		information = (ULONG)strlen(msg) + 1;
+		goto completeirp;
 	}
 
 completeirp:
